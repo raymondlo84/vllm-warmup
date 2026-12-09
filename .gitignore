@@ -1,2 +1,5 @@
 # Runtime output directories (timestamped warmup reports)
 results/
+
+# Token speed test output artifacts
+token_speed_*.json

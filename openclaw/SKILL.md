@@ -1,7 +1,7 @@
 ---
 name: vllm-warmup
-description: Warm up vLLM engines with 10-phase comprehensive benchmarking.
-version: 3.0.0
+description: Warm up & benchmark OpenAI-compatible LLM servers (10 phases + tok/s test).
+version: 3.1.0
 author: Raymond Lo (raymondlo84), Hermes Agent, OpenClaw
 license: MIT
 platforms: [linux, macos, windows]
@@ -9,26 +9,25 @@ metadata:
   openclaw:
     skillDir: ~/.openclaw/skills/vllm-warmup
     discoverable: true
-    scripts: [scripts/vllm_warmup_v3.py]
+    scripts: [scripts/vllm_warmup_v3.py, scripts/token_speed_test.py]
 ---
 
-# vLLM Warmup v3
+# LLM Server Warmup v3
 
-Comprehensive vLLM warmup and benchmark covering CUDA graph capture, Triton JIT compilation, KV cache priming, streaming latency, and batch scheduling. 10 phases, ~20s total, zero pip dependencies.
+Comprehensive warmup and benchmark for any server exposing an OpenAI-compatible API. Exercises prefill/decode paths, streaming latency, concurrent batching, sampling, and KV cache behavior. 10 phases (~20s of requests), zero pip dependencies.
 
 ## When to Use
 
-- After restarting a vLLM server — prime all inference paths before production traffic
-- Before benchmarking — skip cold-start skew with `--num-warmups`-style preflight
-- After model updates — re-capture all CUDA graphs and JIT kernels
+- After restarting an inference server — prime all request paths before production traffic
+- Before benchmarking — skip cold-start skew with a preflight warmup
+- After model updates — re-prime kernels and caches
 - When diagnosing latency regressions — compare phase-by-phase stats over time
-- Don't use for: production load testing (not a stress test; use `vllm bench serve` instead)
+- Don't use for: production load testing (not a stress test; use a dedicated benchmark tool instead)
 
 ## Prerequisites
 
-- vLLM server running and reachable (default `http://localhost:8000`)
+- OpenAI-compatible LLM server running and reachable (default `http://localhost:8000`)
 - Python 3.11+ (stdlib only — `urllib`, `concurrent.futures`, no pip deps)
-- `gh` CLI installed if you want to push results to GitHub (optional)
 
 ## How to Run
 
@@ -73,6 +72,8 @@ python3 scripts/vllm_warmup_v3.py --base-url http://remote:8000
 
 **Total: 69 requests in ~20s**
 
+Phase labels reference GPU-inference internals (CUDA graphs, JIT kernels); on any backend they simply exercise the corresponding request shapes.
+
 ## Output
 
 Prints per-request timing + a summary table (N, avg, p50, p99, TPS). Saves:
@@ -82,6 +83,19 @@ Prints per-request timing + a summary table (N, avg, p50, p99, TPS). Saves:
 
 Each run gets a new timestamped folder. Results are gitignored.
 
+## Token/s Test (ALWAYS run at the end)
+
+After every warmup, run the token/s test and report prefill + decode tok/s:
+
+```bash
+python3 scripts/token_speed_test.py --base-url URL [--model MODEL]
+```
+
+- **Prefill**: long prompt (~2000 tok) → 1 token; measures prompt-processing tok/s from TTFT
+- **Decode**: short prompt → 512 tokens; measures generation tok/s (first token excluded, attributed to prefill)
+- Defaults: 2 prefill runs, 3 decode runs; saves `token_speed_<timestamp>.json`
+- Works against any OpenAI-compatible server
+
 ## Quick Reference
 
 ```bash
@@ -90,14 +104,17 @@ python3 scripts/vllm_warmup_v3.py --dry-run     # preview only
 python3 scripts/vllm_warmup_v3.py --phase 6     # batch scheduler only
 python3 scripts/vllm_warmup_v3.py --base-url URL  # remote server
 python3 scripts/vllm_warmup_v3.py --model MODEL  # override model name
+python3 scripts/token_speed_test.py --base-url URL  # prefill + decode tok/s
 ```
 
 ## Pitfalls
 
-- **Streaming TTFT shows 0 completion_tokens on some vLLM versions** — the tokenizer counts from `text`/`reasoning` chunks, but some servers omit these. TTFT timing is still accurate.
-- **Batch scheduler latency spikes at higher concurrency** — expected. The warmup exposes where the scheduler stalls. Use this data to tune `--max-concurrency` in production.
+- **Streaming TTFT shows 0 completion_tokens on some servers** — the tokenizer counts from `text`/`reasoning` chunks, but some servers omit these. TTFT timing is still accurate.
+- **Batch scheduler latency spikes at higher concurrency** — expected. The warmup exposes where the scheduler stalls. Use this data to tune concurrency limits in production.
 - **CUDA Graph verify (phase 9) may show slower "post" time** — GPU memory pressure from earlier phases can cause this. Run in isolation (`--phase 9`) if you need clean numbers.
 - **KV cache reuse (phase 10) measures warm vs warm, not cold vs warm** — the KV cache stays allocated between runs. The metric shows consistency, not cold-start cost.
+- **Reasoning models stream `reasoning_content` before `content`** — TTFT measurement must watch both delta channels or it lands after the thinking phase (token_speed_test.py handles this).
+- **Repeated identical prompts hit the server prompt/KV cache** — prefill speed tests get fake inflated numbers. token_speed_test.py prepends a unique nonce per run.
 
 ## Verification
 
@@ -105,3 +122,4 @@ python3 scripts/vllm_warmup_v3.py --model MODEL  # override model name
 2. `results/` contains a new timestamped folder with `warmup_report.json` and `warmup_log.txt`
 3. All phases show `N > 0` in the summary table (no silent failures)
 4. No `ERROR:` lines in the per-request output
+5. `token_speed_test.py` exits 0 and reports nonzero prefill + decode tok/s

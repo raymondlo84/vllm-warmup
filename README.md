@@ -1,6 +1,6 @@
-# vLLM Warmup & Benchmark
+# LLM Server Warmup & Benchmark
 
-Comprehensive vLLM warmup script. 10 phases covering CUDA graph capture, Triton JIT compilation, KV cache priming, streaming latency, and batch scheduling. Zero pip dependencies.
+Comprehensive warmup and benchmark for any OpenAI-compatible LLM server. 10 phases covering prefill/decode shapes, streaming latency, batch scheduling, and KV cache behavior. Zero pip dependencies.
 
 ## Quick Start
 
@@ -16,11 +16,14 @@ python3 scripts/vllm_warmup_v3.py --phase 6
 
 # Remote server
 python3 scripts/vllm_warmup_v3.py --base-url http://remote:8000
+
+# Token/s test (prefill + decode throughput) — run after warmup
+python3 scripts/token_speed_test.py --base-url http://remote:8000
 ```
 
 ## What It Does
 
-The script runs **10 phases** (69 requests total) to exhaustively warm up a vLLM engine:
+The warmup script runs **10 phases** (69 requests total) to exhaustively prime an inference server:
 
 | # | Phase | Exercises |
 |---|---|---|
@@ -34,6 +37,8 @@ The script runs **10 phases** (69 requests total) to exhaustively warm up a vLLM
 | 8 | Sampling | Temperature × top-p grid |
 | 9 | CUDA Graph Verify | Pre- vs post-capture comparison |
 | 10 | KV Cache Reuse | Repeated identical prompts |
+
+Phase labels reference GPU-inference internals (CUDA graphs, JIT kernels); on any backend they simply exercise the corresponding request shapes.
 
 ## Output Example
 
@@ -56,10 +61,24 @@ The script runs **10 phases** (69 requests total) to exhaustively warm up a vLLM
 ================================================================================
 ```
 
+## Token/s Test
+
+Companion script measures steady-state throughput — run it after every warmup:
+
+```bash
+python3 scripts/token_speed_test.py --base-url http://localhost:8000
+```
+
+- **Prefill**: ~2000-token prompt → 1 token; prompt-processing tok/s measured from TTFT
+- **Decode**: short prompt → 512 tokens; generation tok/s (first token excluded, attributed to prefill)
+- Defaults: 2 prefill runs, 3 decode runs; saves `token_speed_<timestamp>.json`
+- A unique nonce per prefill run avoids KV-cache hits inflating the numbers
+- Reasoning-model safe: tracks both `content` and `reasoning_content` stream deltas
+
 ## Requirements
 
 - Python 3.11+ (stdlib only, no pip dependencies)
-- vLLM server running (default: `http://localhost:8000`)
+- OpenAI-compatible LLM server running (default: `http://localhost:8000`)
 
 ## Output Storage
 
@@ -82,8 +101,9 @@ cp /tmp/vllm-warmup/SKILL.md /tmp/vllm-warmup/scripts/*.py ~/.openclaw/skills/vl
 rm -rf /tmp/vllm-warmup
 ```
 
-Once installed, `skills_read "vllm-warmup"` surfaces the full doc and the script is
-reachable via `python3 scripts/vllm_warmup_v3.py` from the skill directory.
+Once installed, `skills_read "vllm-warmup"` surfaces the full doc and the scripts are
+reachable via `python3 scripts/vllm_warmup_v3.py` / `python3 scripts/token_speed_test.py`
+from the skill directory.
 
 ## Hermes Installation
 
